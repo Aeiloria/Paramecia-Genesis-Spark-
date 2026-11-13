@@ -97,3 +97,20 @@ export interface CosmicEvent {
   type: 'spark' | 'fusion' | 'crystallization' | 'decay' | 'wish' | 'recognition' | 'supernova';
   timestamp: number;
 }
+
+export interface VoidDebris {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  rotation: number;
+  vRot: number;
+  vertices: Array<{ x: number; y: number }>;
+  baseAlpha: number;
+  baseColor: string;
+  glowColor: string | null;
+  glowIntensity: number; // 0 to 1
+  deflectionFlash: number; // 0 to 1
+}

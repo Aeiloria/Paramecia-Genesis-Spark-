@@ -1,6 +1,29 @@
 import React, { useRef, useEffect, useCallback } from 'react';
-import { Spark, Idea, Wish, SparkType } from '../types';
+import { Spark, Idea, Wish, SparkType, VoidDebris } from '../types';
 import { SPARK_COLORS } from '../data/elements';
+
+// Helper to interpolate between colors for dynamic sentience color shifting
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (clean.length === 3) {
+    return [
+      parseInt(clean[0] + clean[0], 16),
+      parseInt(clean[1] + clean[1], 16),
+      parseInt(clean[2] + clean[2], 16)
+    ];
+  }
+  const num = parseInt(clean, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function lerpRgb(rgb1: [number, number, number], rgb2: [number, number, number], t: number): [number, number, number] {
+  const clampT = Math.max(0, Math.min(1, t));
+  return [
+    Math.round(rgb1[0] + (rgb2[0] - rgb1[0]) * clampT),
+    Math.round(rgb1[1] + (rgb2[1] - rgb1[1]) * clampT),
+    Math.round(rgb1[2] + (rgb2[2] - rgb1[2]) * clampT)
+  ];
+}
 
 interface CosmosCanvasProps {
   sparks: Spark[];
@@ -100,6 +123,44 @@ export const CosmosCanvas: React.FC<CosmosCanvasProps> = ({
     distantStarsRef.current = stars;
   }
 
+  // Generate random small void debris particles that drift across the cosmic background
+  const voidDebrisRef = useRef<VoidDebris[]>([]);
+  if (voidDebrisRef.current.length === 0) {
+    const debrisList: VoidDebris[] = [];
+    const baseColors = ['#475569', '#64748b', '#334155', '#94a3b8', '#1e293b', '#52525b'];
+    for (let i = 0; i < 48; i++) {
+      const size = 1.2 + Math.random() * 2.3;
+      const vertexCount = 4 + Math.floor(Math.random() * 3);
+      const vertices: Array<{ x: number; y: number }> = [];
+      for (let v = 0; v < vertexCount; v++) {
+        const angle = (v / vertexCount) * Math.PI * 2;
+        const radius = size * (0.65 + Math.random() * 0.7);
+        vertices.push({
+          x: Math.cos(angle) * radius,
+          y: Math.sin(angle) * radius,
+        });
+      }
+
+      debrisList.push({
+        id: `debris-${i}`,
+        x: Math.random() * 1600,
+        y: Math.random() * 1000,
+        vx: (Math.random() - 0.5) * 0.08,
+        vy: (Math.random() - 0.5) * 0.08,
+        size,
+        rotation: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 0.012,
+        vertices,
+        baseAlpha: 0.18 + Math.random() * 0.28,
+        baseColor: baseColors[Math.floor(Math.random() * baseColors.length)],
+        glowColor: null,
+        glowIntensity: 0,
+        deflectionFlash: 0,
+      });
+    }
+    voidDebrisRef.current = debrisList;
+  }
+
   // Main Rendering Loop
   useEffect(() => {
     let animFrame: number;
@@ -176,6 +237,134 @@ export const CosmosCanvas: React.FC<CosmosCanvasProps> = ({
       }
 
       const { sparks: currentSparks, ideas: currentIdeas, wishes: currentWishes, selectedIdeaId: activeSelId } = stateRef.current;
+
+      // 1.5 Update and Render Void Debris Particles (Atmospheric cosmic texture & interactions)
+      const debrisSpeedFactor = Math.max(0.12, stateRef.current.millenniaSpeed);
+      voidDebrisRef.current.forEach((d) => {
+        // Natural slow drift
+        d.x += d.vx * (debrisSpeedFactor * 2.6);
+        d.y += d.vy * (debrisSpeedFactor * 2.6);
+        d.rotation += d.vRot * (debrisSpeedFactor * 1.6);
+
+        // Boundless toroidal screen wrap
+        const dPad = 35;
+        if (d.x < -dPad) d.x = width + dPad;
+        else if (d.x > width + dPad) d.x = -dPad;
+        if (d.y < -dPad) d.y = height + dPad;
+        else if (d.y > height + dPad) d.y = -dPad;
+
+        // Interaction with Sparks:
+        // Proximity induces magnetic deflection and phosphorescent coloration from the spark
+        for (let sIdx = 0; sIdx < currentSparks.length; sIdx++) {
+          const s = currentSparks[sIdx];
+          const dx = s.x - d.x;
+          const dy = s.y - d.y;
+          const distSq = dx * dx + dy * dy;
+          if (distSq < 2304) { // within 48px
+            const dist = Math.sqrt(distSq) || 1;
+            const push = (1 - dist / 48) * 0.025 * debrisSpeedFactor;
+            d.vx -= (dx / dist) * push * 0.45;
+            d.vy -= (dy / dist) * push * 0.45;
+
+            // Catch spark archetype glow
+            const sparkCol = SPARK_COLORS[s.type] || SPARK_COLORS.desire;
+            d.glowColor = sparkCol.primary;
+            d.glowIntensity = Math.min(1, d.glowIntensity + (1 - dist / 48) * 0.35);
+
+            // Micro-glint sparkle if very close
+            if (dist < 15 && Math.random() < 0.1) {
+              d.deflectionFlash = Math.min(1, d.deflectionFlash + 0.5);
+            }
+          }
+        }
+
+        // Interaction with Ideas:
+        // Ideas exert gravitational pull proportional to mass, causing orbital deflection and halo excitation
+        for (let iIdx = 0; iIdx < currentIdeas.length; iIdx++) {
+          const idea = currentIdeas[iIdx];
+          const dx = idea.x - d.x;
+          const dy = idea.y - d.y;
+          const distSq = dx * dx + dy * dy;
+          const gravRadius = idea.radius + 105;
+          if (distSq < gravRadius * gravRadius) {
+            const dist = Math.sqrt(distSq) || 1;
+            if (dist > idea.radius + 5) {
+              // Gravitational pull toward massive idea
+              const pullForce = (Math.min(idea.mass, 120) / (dist * dist + 120)) * 0.32 * debrisSpeedFactor;
+              d.vx += (dx / dist) * pullForce;
+              d.vy += (dy / dist) * pullForce;
+            } else {
+              // Core ricochet: microscopic deflection burst
+              d.vx = -d.vx * 0.65 + (Math.random() - 0.5) * 0.1;
+              d.vy = -d.vy * 0.65 + (Math.random() - 0.5) * 0.1;
+              d.deflectionFlash = 1.0;
+            }
+
+            // Excite with the idea's spark type color
+            const ideaCol = SPARK_COLORS[idea.sparkType] || SPARK_COLORS.desire;
+            d.glowColor = ideaCol.primary;
+            d.glowIntensity = Math.min(1, d.glowIntensity + 0.18);
+          }
+        }
+
+        // Decay glow intensity and deflection flash
+        d.glowIntensity = Math.max(0, d.glowIntensity - 0.007);
+        d.deflectionFlash = Math.max(0, d.deflectionFlash - 0.028);
+
+        // Clamp maximum drift speed
+        const curSpd = Math.sqrt(d.vx * d.vx + d.vy * d.vy);
+        const maxSpd = 0.65;
+        if (curSpd > maxSpd) {
+          d.vx = (d.vx / curSpd) * maxSpd;
+          d.vy = (d.vy / curSpd) * maxSpd;
+        }
+
+        // Render Debris
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(d.rotation);
+
+        // Phosphorescent excitation halo when interacting
+        if (d.glowIntensity > 0.05 && d.glowColor) {
+          const glowR = d.size * (2.2 + d.glowIntensity * 2.8);
+          const gGrad = ctx.createRadialGradient(0, 0, d.size * 0.2, 0, 0, glowR);
+          gGrad.addColorStop(0, d.glowColor);
+          gGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = gGrad;
+          ctx.globalAlpha = d.glowIntensity * 0.55;
+          ctx.beginPath();
+          ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Draw irregular polygonal micro-meteorite silhouette
+        ctx.beginPath();
+        d.vertices.forEach((v, idx) => {
+          if (idx === 0) ctx.moveTo(v.x, v.y);
+          else ctx.lineTo(v.x, v.y);
+        });
+        ctx.closePath();
+
+        const baseAlpha = d.baseAlpha + d.glowIntensity * 0.45;
+        ctx.globalAlpha = Math.min(1, baseAlpha);
+        ctx.fillStyle = d.glowIntensity > 0.25 && d.glowColor ? d.glowColor : d.baseColor;
+        ctx.fill();
+
+        ctx.strokeStyle = d.glowIntensity > 0.35 && d.glowColor ? d.glowColor : 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+
+        // Micro-impact / deflection sparkle flash
+        if (d.deflectionFlash > 0.1) {
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = d.deflectionFlash;
+          ctx.beginPath();
+          ctx.arc(0, 0, d.size * 0.75, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      });
 
       // 2. Render Filament Attractions between close sparks with slow breathing
       ctx.lineWidth = 0.7;
@@ -356,16 +545,75 @@ export const CosmosCanvas: React.FC<CosmosCanvasProps> = ({
           ctx.stroke();
         }
 
-        // Sentience Halo (🧬)
-        const sentienceRatio = idea.sentience / 100;
-        const haloGrad = ctx.createRadialGradient(idea.x, idea.y, r * 0.4, idea.x, idea.y, r * 2.2);
-        haloGrad.addColorStop(0, col.primary);
-        haloGrad.addColorStop(0.5, col.glow);
+        // Sentience Halo (🧬) - Pulsating halo effect as sentience approaches 100%, shifting color to match spark type
+        const sentienceRatio = Math.max(0, Math.min(1, idea.sentience / 100));
+
+        // Color shifting: from neutral proto-notion mist (slate/indigo) to the vivid spark type color
+        const neutralRgb: [number, number, number] = [148, 163, 184];
+        const sparkPrimaryRgb = hexToRgb(col.primary);
+        const sparkSecondaryRgb = hexToRgb(col.secondary || col.primary);
+
+        // Color shift transition ramps up as sentience climbs towards 100%
+        const colorShiftProgress = Math.pow(sentienceRatio, 0.9);
+        const shiftedPrimary = lerpRgb(neutralRgb, sparkPrimaryRgb, colorShiftProgress);
+        const shiftedSecondary = lerpRgb([99, 102, 241], sparkSecondaryRgb, colorShiftProgress);
+
+        // Dynamic pulsation: quickens and deepens as sentience approaches 100%
+        const pulseSpeed = 0.0022 + sentienceRatio * 0.0045;
+        const pulseAmp = 0.15 + 0.48 * Math.pow(sentienceRatio, 1.8);
+        const pulseFactor = Math.sin(now * pulseSpeed + idea.pulsePhase) * pulseAmp;
+
+        // Dynamic halo radius expanding with sentience and breathing pulsation
+        const haloRadius = r * (1.6 + 1.9 * sentienceRatio + pulseFactor);
+
+        // Multi-layered pulsating coronal gradient
+        const haloGrad = ctx.createRadialGradient(idea.x, idea.y, r * 0.35, idea.x, idea.y, haloRadius);
+        const coreAlpha = 0.25 + 0.65 * sentienceRatio;
+        const midAlpha = 0.15 + 0.45 * sentienceRatio;
+        haloGrad.addColorStop(0, `rgba(${shiftedPrimary[0]}, ${shiftedPrimary[1]}, ${shiftedPrimary[2]}, ${coreAlpha})`);
+        haloGrad.addColorStop(0.4, `rgba(${shiftedSecondary[0]}, ${shiftedSecondary[1]}, ${shiftedSecondary[2]}, ${midAlpha})`);
+        haloGrad.addColorStop(0.75, col.glow);
         haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = haloGrad;
         ctx.beginPath();
-        ctx.arc(idea.x, idea.y, r * 2.2, 0, Math.PI * 2);
+        ctx.arc(idea.x, idea.y, haloRadius, 0, Math.PI * 2);
         ctx.fill();
+
+        // Pulsating coronal wave rings expanding outward as sentience approaches 100%
+        if (sentienceRatio > 0.45) {
+          const waveCount = sentienceRatio > 0.85 ? 3 : 2;
+          for (let w = 0; w < waveCount; w++) {
+            const wavePhase = (now * 0.0009 * (1 + sentienceRatio * 0.6) + idea.pulsePhase + (w * 0.35)) % 1;
+            const waveR = r + wavePhase * (r * (1.4 + 2.2 * sentienceRatio));
+            const waveAlpha = (1 - wavePhase) * (0.15 + 0.65 * sentienceRatio);
+
+            ctx.strokeStyle = `rgba(${shiftedPrimary[0]}, ${shiftedPrimary[1]}, ${shiftedPrimary[2]}, ${waveAlpha})`;
+            ctx.lineWidth = 1.0 + (1 - wavePhase) * 1.6;
+            ctx.beginPath();
+            ctx.arc(idea.x, idea.y, waveR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+
+        // Radiating Coronal Rays when sentience approaches 100% (>= 80%)
+        if (sentienceRatio >= 0.8) {
+          ctx.save();
+          const rayCount = 12;
+          const rayLength = r * (0.8 + 0.9 * sentienceRatio + Math.sin(now * 0.004) * 0.2);
+          const rayRot = now * 0.0006;
+          ctx.strokeStyle = `rgba(${shiftedPrimary[0]}, ${shiftedPrimary[1]}, ${shiftedPrimary[2]}, ${0.25 + 0.35 * sentienceRatio})`;
+          ctx.lineWidth = 1.2;
+          for (let ray = 0; ray < rayCount; ray++) {
+            const rayAngle = (ray / rayCount) * Math.PI * 2 + rayRot;
+            const rStart = r + 4;
+            const rEnd = r + 4 + rayLength;
+            ctx.beginPath();
+            ctx.moveTo(idea.x + Math.cos(rayAngle) * rStart, idea.y + Math.sin(rayAngle) * rStart);
+            ctx.lineTo(idea.x + Math.cos(rayAngle) * rEnd, idea.y + Math.sin(rayAngle) * rEnd);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
 
         // High-Frequency Harmonic Sentience Ring (Triggered when Sentience >= 90%)
         if (idea.sentience >= 90) {
@@ -374,16 +622,16 @@ export const CosmosCanvas: React.FC<CosmosCanvasProps> = ({
           const hr1 = r * 2.3 + Math.sin(harmonicPhase * 3) * 3;
           const hr2 = r * 2.65 + Math.cos(harmonicPhase * 2) * 4;
 
-          // Celestial high-frequency purple/gold overtone rings
-          ctx.strokeStyle = 'rgba(216, 180, 254, 0.45)';
-          ctx.lineWidth = 1.2;
+          // Celestial high-frequency purple/gold overtone rings matching spark archetype brilliance
+          ctx.strokeStyle = `rgba(${shiftedPrimary[0]}, ${shiftedPrimary[1]}, ${shiftedPrimary[2]}, 0.55)`;
+          ctx.lineWidth = 1.4;
           ctx.setLineDash([3, 5]);
           ctx.beginPath();
           ctx.arc(idea.x, idea.y, hr1, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = 'rgba(253, 224, 71, 0.35)';
-          ctx.lineWidth = 0.8;
+          ctx.strokeStyle = 'rgba(253, 224, 71, 0.45)';
+          ctx.lineWidth = 0.9;
           ctx.setLineDash([2, 6]);
           ctx.beginPath();
           ctx.arc(idea.x, idea.y, hr2, 0, Math.PI * 2);
